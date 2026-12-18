@@ -7,7 +7,18 @@ interface CartItemProps {
   onRemove: () => void;
 }
 
+// Lowest quantity a cart line can hold. Mirrors the API contract
+// (`updateCartItemSchema`: quantity >= 1); removing a line is done with "Remove".
+const MIN_CART_ITEM_QUANTITY = 1;
+
 export function CartItem({ item, onUpdateQuantity, onRemove }: CartItemProps) {
+  const canDecrease = item.quantity > MIN_CART_ITEM_QUANTITY;
+
+  const handleDecrease = () => {
+    if (!canDecrease) return;
+    onUpdateQuantity(item.quantity - 1);
+  };
+
   return (
     <div className="bg-white rounded-xl border border-gray-200 p-4 flex items-center gap-4">
       <Link
@@ -38,7 +49,8 @@ export function CartItem({ item, onUpdateQuantity, onRemove }: CartItemProps) {
 
       <div className="flex items-center gap-2">
         <button
-          onClick={() => onUpdateQuantity(item.quantity - 1)}
+          onClick={handleDecrease}
+          disabled={!canDecrease}
           className="w-8 h-8 flex items-center justify-center rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
         >
           -
