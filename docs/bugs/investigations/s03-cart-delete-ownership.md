@@ -42,8 +42,18 @@ The defect is a missing authorization decision. That decision belongs in the rou
 |---|---|---|
 | `apps/api/src/routes/cart.ts` | DELETE guard changed from `!item` to `!item \|\| item.userId !== userId`, with a comment | Enforces ownership before `db.cart.remove`, the same as PUT |
 | `apps/api/test/remove-cart-item-ownership.test.ts` (red-test commit `38fff7c`) | New regression test | Shows that user B's DELETE of A's item returns 404 and A's cart is unchanged |
+| `apps/api/test/remove-cart-item-ownership.test.ts` (corner cases, `a6301d9`) | Three tests appended; the original regression test is unchanged | Covers: owner deletes one line and other lines stay; repeat DELETE returns 404; foreign and nonexistent ids return the same 404 and the caller's own cart is preserved; owner can still delete after the rejected attempt; unauthenticated DELETE returns 401 |
+
+## Commits
+- `38fff7c`: red regression test
+- `538c2e0`: fix and this document
+- `a6301d9`: corner-case tests
+- This document update (final)
+
+## Review
+Independent reviewer: no actionable findings, verdict "ready". The review is saved in the main checkout at `docs/reviews/s03.md`. No second round was needed.
 
 ## Validation
 - The red test failed before the fix with DELETE returning 200 and the owner's cart `[]`. It passes after the fix.
-- Full API suite (`node --import ./apps/api/node_modules/tsx/dist/loader.mjs --test "apps/api/test/*.test.ts"`): 5/5 pass. `pnpm --filter @acme/api typecheck` is clean.
+- Full API suite (`node --import ./apps/api/node_modules/tsx/dist/loader.mjs --test "apps/api/test/*.test.ts"`): 5/5 pass after the fix and 8/8 with the corner cases. `pnpm --filter @acme/api typecheck` is clean.
 - `git diff --name-only 38fff7c` lists only `apps/api/src/routes/cart.ts`, so no test file changed.
