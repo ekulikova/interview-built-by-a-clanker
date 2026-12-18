@@ -3,7 +3,8 @@
 - Suspect: S-05 (Medium) from `docs/bug-suspects-merged.md`, scenario S4 step 1
 - Branch: `fix/s05` (based on `479c1a0`, `main`)
 - Red test: `apps/api/test/login-returns-username.test.ts` (commit `46a091c`)
-- Fix: uncommitted, waiting for approval
+- Fix: commit `f5b62f7` (approved). Corner cases: commit `523fa3f`, appended to the same test file.
+- Review: `docs/reviews/s05.md` in the main checkout. Verdict "ready"; one nit (stale doc references), fixed here. The other findings were dismissed with reasons.
 
 ## Problem
 
@@ -47,10 +48,12 @@ The blank name comes from the API response itself, where `username` never leaves
 |---|---|---|
 | `apps/api/src/routes/auth.ts` | Login reply typed as `AuthResponse` and now includes `user.username` | Login is where the incomplete user object is created. The type annotation lets the compiler enforce the shared contract. |
 | `docs/bugs/investigations/s05-login-omits-username.md` | This document | Records the root cause, the fix, and the risks for the reviewer. |
+| `apps/api/test/login-returns-username.test.ts` | Red regression test (`46a091c`) plus corner cases appended in `523fa3f`; the original test is unchanged | Covers the exact `{ id, username, email }` key set with no hash leak, per-user usernames (3, 30, and unicode characters), repeated logins whose tokens resolve via `/auth/me`, and 401/400 failures returning no user or token. |
 
 ## Validation
 
 - Red test failed before the fix: `actual: undefined, expected: 'navbar-shopper'` on `body.user.username`. It passes after the fix.
 - `git diff --name-only 46a091c` lists only `apps/api/src/routes/auth.ts` (plus this doc). No test file changed.
 - `pnpm --filter @acme/api typecheck`: clean.
-- Full API suite (`node --import ./apps/api/node_modules/tsx/dist/loader.mjs --test "apps/api/test/*.test.ts"`): 19/19 pass, 0 fail. The first run had 4 environmental `EADDRINUSE` failures in `cart-and-favorites-removal-cors.test.ts` because another process held port 3001. The re-run after the port was freed passed.
+- Full API suite (`node --import ./apps/api/node_modules/tsx/dist/loader.mjs --test "apps/api/test/*.test.ts"`): 19/19 pass with the fix. With the corner cases it is 23/23 pass, 0 fail. Some earlier runs hit environmental `EADDRINUSE`/`ECONNRESET` failures in `cart-and-favorites-removal-cors.test.ts`, which starts the real API on the shared, hard-coded port 3001, while other worktrees were using that port. Runs with port 3001 free passed.
+- Corner cases (`523fa3f`): 5/5 S-05 tests pass. The diff against the fix commit only adds lines.
