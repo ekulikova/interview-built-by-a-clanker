@@ -71,3 +71,60 @@ test("GET /personas with minPrice and maxPrice returns the personas inside the r
   const filtered = await listPersonas(app, `?minPrice=${minPrice}&maxPrice=${maxPrice}`);
   assert.deepEqual(ids(filtered), ids(expected));
 });
+
+type PersonaDetail = PersonaSummary & { tier: string; specialty: string };
+
+test("GET /personas with minPrice equal to maxPrice returns exactly the personas at that price", async (t) => {
+  const app = await createPersonaApp(t);
+  const catalog = await listPersonas(app);
+  const prices = catalog.map((p) => p.price);
+  const sharedPrice = prices.find((price, i) => prices.indexOf(price) !== i);
+  assert.ok(sharedPrice !== undefined, "catalog must contain two personas with the same price");
+  const expected = catalog.filter((p) => p.price === sharedPrice);
+
+  const filtered = await listPersonas(app, `?minPrice=${sharedPrice}&maxPrice=${sharedPrice}`);
+  assert.deepEqual(ids(filtered), ids(expected));
+  assert.ok(filtered.length >= 2);
+});
+
+test("GET /personas with minPrice greater than maxPrice returns an empty list", async (t) => {
+  const app = await createPersonaApp(t);
+  const filtered = await listPersonas(app, "?minPrice=60&maxPrice=40");
+  assert.deepEqual(filtered, []);
+});
+
+test("GET /personas?minPrice at the catalog extremes returns everything or only the top price", async (t) => {
+  const app = await createPersonaApp(t);
+  const catalog = await listPersonas(app);
+  const prices = catalog.map((p) => p.price);
+  const cheapest = Math.min(...prices);
+  const priciest = Math.max(...prices);
+
+  assert.deepEqual(ids(await listPersonas(app, `?minPrice=${cheapest}`)), ids(catalog));
+  assert.deepEqual(
+    ids(await listPersonas(app, `?minPrice=${priciest}`)),
+    ids(catalog.filter((p) => p.price === priciest)),
+  );
+  assert.deepEqual(await listPersonas(app, `?minPrice=${priciest + 0.01}`), []);
+});
+
+test("GET /personas?minPrice combines with tier and price-asc sort", async (t) => {
+  const app = await createPersonaApp(t);
+  const catalog = (await listPersonas(app)) as PersonaDetail[];
+  const minPrice = 50;
+  const tier = catalog.find((p) => p.price >= minPrice)!.tier;
+  const expected = catalog
+    .filter((p) => p.tier === tier && p.price >= minPrice)
+    .map((p) => p.price)
+    .sort((a, b) => a - b);
+
+  const filtered = await listPersonas(
+    app,
+    `?tier=${encodeURIComponent(tier)}&minPrice=${minPrice}&sort=price-asc`,
+  );
+  assert.ok(filtered.length > 0);
+  assert.deepEqual(
+    filtered.map((p) => p.price),
+    expected,
+  );
+});
