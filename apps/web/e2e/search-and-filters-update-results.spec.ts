@@ -96,7 +96,9 @@ async function mockBrowseApi(page: Page) {
         (!q || [persona.name, persona.description, ...persona.capabilities]
           .some((value) => value.toLowerCase().includes(q))) &&
         (!params.get("specialty") || persona.specialty === params.get("specialty")) &&
-        (!params.get("tier") || persona.tier === params.get("tier")),
+        (!params.get("tier") || persona.tier === params.get("tier")) &&
+        (!params.has("minPrice") || persona.price >= Number(params.get("minPrice"))) &&
+        (!params.has("maxPrice") || persona.price <= Number(params.get("maxPrice"))),
       );
       switch (params.get("sort")) {
         case "price-asc":
@@ -199,4 +201,117 @@ test("search, specialty, tier, sort, and clearing update the visible persona res
   await change("clear sort restores full default list", () => sort.selectOption({ label: "Default" }),
     {}, fullList);
   expect(errors, "unexpected page/console errors").toEqual([]);
+});
+
+test.describe("browse URL corner cases", () => {
+  let errors: string[];
+
+  test.beforeEach(async ({ page }) => {
+    errors = [];
+    page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));
+    page.on("console", (message) => {
+      if (message.type() === "error") errors.push(`console.error: ${message.text()}`);
+    });
+  });
+
+  test.afterEach(() => {
+    expect(errors, "unexpected page/console errors").toEqual([]);
+  });
+
+  function personaNames(page: Page) {
+    return page.getByRole("link")
+      .filter({ has: page.getByRole("heading", { level: 3 }) })
+      .getByRole("heading", { level: 3 });
+  }
+
+  async function expectQuery(page: Page, query: Record<string, string>) {
+    await expect(page).toHaveURL((url) =>
+      JSON.stringify(Object.fromEntries([...url.searchParams].sort())) ===
+      JSON.stringify(Object.fromEntries(Object.entries(query).sort())),
+    );
+  }
+
+  test("a direct filtered deep link honors inclusive price bounds and sorting", async ({
+    page,
+  }) => {
+    const queries = await mockBrowseApi(page);
+    await page.goto(
+      "/?q=security&specialty=Engineering&sort=price-desc&minPrice=10&maxPrice=20",
+    );
+
+    await expectQuery(page, {
+      q: "security", specialty: "Engineering", sort: "price-desc",
+      minPrice: "10", maxPrice: "20",
+    });
+    // Both endpoints are included; the matching $60 persona must be excluded.
+    await expect(personaNames(page)).toHaveText(["Secure Scout", "Audit Apprentice"]);
+    expect(queries).toContainEqual({
+      q: "security", specialty: "Engineering", sort: "price-desc",
+      minPrice: "10", maxPrice: "20",
+    });
+  });
+
+  test("browser Back and Forward restore results matching each filter URL", async ({
+    page,
+  }) => {
+    await mockBrowseApi(page);
+    await page.goto("/?q=security");
+    const names = personaNames(page);
+    await expect(names).toHaveText([
+      "Security Sentinel", "Secure Scout", "Audit Apprentice", "Threat Analyst",
+    ]);
+
+    await page.getByRole("button", { name: "Engineering", exact: true }).click();
+    await expectQuery(page, { q: "security", specialty: "Engineering" });
+    await expect(names).toHaveText(["Security Sentinel", "Secure Scout", "Audit Apprentice"]);
+
+    await page.getByRole("button", { name: "Pro", exact: true }).click();
+    await expectQuery(page, { q: "security", specialty: "Engineering", tier: "Pro" });
+    await expect(names).toHaveText(["Security Sentinel", "Secure Scout"]);
+
+    await page.goBack();
+    await expectQuery(page, { q: "security", specialty: "Engineering" });
+    await expect(names).toHaveText(["Security Sentinel", "Secure Scout", "Audit Apprentice"]);
+
+    await page.goBack();
+    await expectQuery(page, { q: "security" });
+    await expect(names).toHaveText([
+      "Security Sentinel", "Secure Scout", "Audit Apprentice", "Threat Analyst",
+    ]);
+
+    await page.goForward();
+    await expectQuery(page, { q: "security", specialty: "Engineering" });
+    await expect(names).toHaveText(["Security Sentinel", "Secure Scout", "Audit Apprentice"]);
+
+    await page.goForward();
+    await expectQuery(page, { q: "security", specialty: "Engineering", tier: "Pro" });
+    await expect(names).toHaveText(["Security Sentinel", "Secure Scout"]);
+  });
+
+  test("a search with no matches shows the empty state and Clear filters restores all personas", async ({
+    page,
+  }) => {
+    await mockBrowseApi(page);
+    await page.goto("/");
+    const names = personaNames(page);
+    const fullList = [
+      "Security Sentinel", "Secure Scout", "Audit Apprentice",
+      "Threat Analyst", "Pixel Painter", "Build Buddy",
+    ];
+    await expect(names).toHaveText(fullList);
+
+    await page.getByPlaceholder("Search personas by name, capability, or description...")
+      .fill("no-such-persona");
+    await expectQuery(page, { q: "no-such-persona" });
+    const emptyState = page.getByText("No personas found matching your criteria.", { exact: true });
+    await expect(emptyState).toBeVisible();
+    await expect(names).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Clear filters", exact: true }).click();
+    await expectQuery(page, {});
+    await expect(names).toHaveText(fullList);
+    await expect(emptyState).toBeHidden();
+    await expect(page.getByPlaceholder("Search personas by name, capability, or description..."))
+      .toHaveValue("");
+  });
 });
