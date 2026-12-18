@@ -14,9 +14,10 @@ await app.register(cors, {
   credentials: true,
   methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
 });
-// The web client sends `Content-Type: application/json` on every request, including
-// bodiless DELETEs. Treat an empty JSON body on DELETE as "no body"; everything else
-// still goes through Fastify's default (prototype-poisoning-safe) JSON parser.
+// Compatibility policy: some clients (including older builds of our web client) send
+// `Content-Type: application/json` on bodiless DELETEs. Treat an empty JSON body on
+// DELETE as "no body"; everything else still goes through Fastify's default
+// (prototype-poisoning-safe) JSON parser.
 const defaultJsonParser = app.getDefaultJsonParser("error", "error");
 app.addContentTypeParser(
   "application/json",
