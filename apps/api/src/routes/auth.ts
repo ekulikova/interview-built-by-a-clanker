@@ -16,6 +16,10 @@ function hashForUnknownUser(): Promise<string> {
 }
 
 export async function authRoutes(app: FastifyInstance) {
+  // Compute the placeholder up front so the first unknown-email login is not
+  // slower than later ones.
+  await hashForUnknownUser();
+
   app.post("/auth/register", async (request, reply) => {
     const parsed = registerSchema.safeParse(request.body);
     if (!parsed.success) {

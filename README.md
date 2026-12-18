@@ -20,6 +20,11 @@ pnpm dev
 - Frontend: http://localhost:5173
 - API: http://localhost:3001
 
+### API auth configuration
+
+- `JWT_SECRET`: the JWT signing secret, at least 32 characters. It is required when `NODE_ENV=production`, and the API refuses to start without it. In development, if it is unset, the API generates a random per-process secret, so tokens stop working after a restart.
+- Access tokens expire after 1 hour. After that, sign in again.
+
 ## Your Task
 
 There are bugs scattered throughout the frontend, backend, and shared packages. Some will be immediately obvious (build failures, runtime crashes), while others are more subtle (incorrect behavior, broken features).
