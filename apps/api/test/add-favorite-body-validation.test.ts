@@ -83,3 +83,53 @@ test("POST /favorites still accepts a valid personaId and reports unknown person
   assert.equal(unknown.statusCode, 404, unknown.body);
   assert.deepEqual(await favoriteIds(app, authorization), ["p-001"]);
 });
+
+// Corner cases (S-09 edge pass): appended; regression tests above are unchanged.
+
+test("POST /favorites rejects other non-object and missing-field bodies with 400", async (t) => {
+  const { app, authorization } = await buildApp(t);
+  const json = { authorization, "content-type": "application/json" };
+
+  for (const [label, payload] of [
+    ["an empty object", "{}"],
+    ["an empty-string personaId", JSON.stringify({ personaId: "" })],
+    ["a null personaId", JSON.stringify({ personaId: null })],
+    ["an array body", JSON.stringify(["p-001"])],
+    ["a bare string body", JSON.stringify("p-001")],
+    ["an array personaId", JSON.stringify({ personaId: ["p-001"] })],
+  ] as const) {
+    const response = await app.inject({ method: "POST", url: "/favorites", headers: json, payload });
+    assert.equal(response.statusCode, 400, `POST /favorites with ${label}: ${response.body}`);
+    assert.equal(typeof response.json().error, "string", `${label}: error must be displayable text`);
+  }
+  assert.deepEqual(await favoriteIds(app, authorization), []);
+});
+
+test("POST /favorites authenticates before validating the body", async (t) => {
+  const { app, authorization } = await buildApp(t);
+
+  for (const [label, request] of [
+    ["no body", {}],
+    ["a valid body", { payload: { personaId: "p-001" } }],
+  ] as const) {
+    const response = await app.inject({ method: "POST", url: "/favorites", ...request });
+    assert.equal(response.statusCode, 401, `unauthenticated POST /favorites with ${label}: ${response.body}`);
+  }
+  assert.deepEqual(await favoriteIds(app, authorization), []);
+});
+
+test("POST /favorites ignores extra fields and is idempotent for a repeated personaId", async (t) => {
+  const { app, authorization } = await buildApp(t);
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await app.inject({
+      method: "POST",
+      url: "/favorites",
+      headers: { authorization },
+      payload: { personaId: "p-001", note: "extra", userId: "someone-else" },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.deepEqual(response.json(), { success: true });
+  }
+  assert.deepEqual(await favoriteIds(app, authorization), ["p-001"]);
+});
