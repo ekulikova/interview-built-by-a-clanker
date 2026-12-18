@@ -13,7 +13,9 @@ function RootLayout() {
   const router = useRouter();
 
   const { data: cart } = useQuery({
-    queryKey: ["cart-count"],
+    // Same resource as the cart/checkout pages, so share their cache entry: every
+    // cart mutation invalidates ["cart"], which keeps the header count in sync.
+    queryKey: ["cart"],
     queryFn: () => api.get<Cart>("/cart"),
     enabled: !!user,
   });
