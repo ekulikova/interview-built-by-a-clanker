@@ -172,3 +172,144 @@ test("the real API permits cross-origin cart and favorites removal", async (t) =
     );
   });
 });
+
+test("preflights exclude a disallowed origin and preserve PUT and POST permissions", async (t) => {
+  await startApi(t);
+  const disallowedOrigin = "http://evil.example";
+  const denied = await fetch(`${api}/cart/p-001`, {
+    method: "OPTIONS",
+    headers: {
+      origin: disallowedOrigin,
+      "access-control-request-method": "DELETE",
+      "access-control-request-headers": "authorization,content-type",
+    },
+    signal: AbortSignal.timeout(5_000),
+  });
+  await denied.text();
+  assert.notEqual(
+    denied.headers.get("access-control-allow-origin"), disallowedOrigin,
+    "DELETE preflight must not grant access to the disallowed origin",
+  );
+  assert.notEqual(
+    denied.headers.get("access-control-allow-origin"), "*",
+    "DELETE preflight must not grant access to every origin",
+  );
+
+  for (const [method, path] of [["PUT", "/cart/p-001"], ["POST", "/cart"]]) {
+    const response = await fetch(`${api}${path}`, {
+      method: "OPTIONS",
+      headers: {
+        origin,
+        "access-control-request-method": method,
+        "access-control-request-headers": "authorization,content-type",
+      },
+      signal: AbortSignal.timeout(5_000),
+    });
+    const body = await response.text();
+    assert.ok(response.ok, `${method} preflight must succeed: ${response.status} ${body}`);
+    assert.equal(response.headers.get("access-control-allow-origin"), origin);
+    const methods = response.headers.get("access-control-allow-methods") ?? "";
+    assert.ok(
+      methods.split(",").some((allowed) => allowed.trim().toUpperCase() === method),
+      `${path} preflight must allow ${method}; received "${methods}"`,
+    );
+    const allowedHeaders = (response.headers.get("access-control-allow-headers") ?? "")
+      .toLowerCase().split(",").map((header) => header.trim());
+    for (const header of ["authorization", "content-type"]) {
+      assert.ok(allowedHeaders.includes(header), `${method} preflight must allow ${header}`);
+    }
+  }
+});
+
+test("DELETE preserves authorization and handles missing items, absent Content-Type, and repeated favorites", async (t) => {
+  await startApi(t);
+  const headers = await registerShopper();
+  await requestJson("/cart", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ personaId: "p-001", quantity: 1 }),
+  });
+  await requestJson("/favorites", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ personaId: "p-001" }),
+  });
+  const cartBefore = await requestJson("/cart", { headers });
+  const favoritesBefore = await requestJson("/favorites", { headers });
+  assert.equal(cartBefore.items.length, 1);
+  assert.equal(cartBefore.items[0].personaId, "p-001");
+  assert.deepEqual(favoritesBefore.favorites.map((persona: { id: string }) => persona.id), ["p-001"]);
+  const cartPath = `/cart/${encodeURIComponent(cartBefore.items[0].id)}`;
+
+  for (const path of [cartPath, "/favorites/p-001"]) {
+    const response = await fetch(`${api}${path}`, {
+      method: "DELETE",
+      headers: { origin, "content-type": "application/json" },
+      signal: AbortSignal.timeout(5_000),
+    });
+    const body = await response.text();
+    assert.equal(response.status, 401, `Unauthenticated DELETE ${path}: ${body}`);
+  }
+  assert.deepEqual(
+    await requestJson("/cart", { headers }), cartBefore,
+    "unauthenticated DELETE must leave the cart unchanged",
+  );
+  assert.deepEqual(
+    await requestJson("/favorites", { headers }), favoritesBefore,
+    "unauthenticated DELETE must leave favorites unchanged",
+  );
+
+  const missing = await fetch(`${api}/cart/${randomUUID()}`, {
+    method: "DELETE",
+    headers,
+    signal: AbortSignal.timeout(5_000),
+  });
+  const missingBody = await missing.text();
+  assert.equal(missing.status, 404, `DELETE of a nonexistent cart item: ${missingBody}`);
+  assert.deepEqual(
+    await requestJson("/cart", { headers }), cartBefore,
+    "DELETE of a nonexistent item must leave the existing cart unchanged",
+  );
+
+  const noContentType = { authorization: headers.authorization, origin };
+  await preflightAndDelete(cartPath, noContentType);
+  assert.deepEqual((await requestJson("/cart", { headers })).items, []);
+  await preflightAndDelete("/favorites/p-001", noContentType);
+  assert.deepEqual((await requestJson("/favorites", { headers })).favorites, []);
+
+  const repeated = await fetch(`${api}/favorites/p-001`, {
+    method: "DELETE",
+    headers,
+    signal: AbortSignal.timeout(5_000),
+  });
+  const repeatedBody = await repeated.text();
+  assert.ok(
+    repeated.ok || repeated.status === 404,
+    `Repeated favorite DELETE must succeed or report not found: ${repeated.status} ${repeatedBody}`,
+  );
+  assert.deepEqual((await requestJson("/favorites", { headers })).favorites, []);
+});
+
+test("POST cart still rejects empty, malformed, and prototype-poisoning JSON bodies", async (t) => {
+  await startApi(t);
+  const headers = await registerShopper();
+
+  for (const [label, body] of [
+    ["empty", undefined],
+    ["malformed", '{"personaId":"p-001",'],
+    ["prototype-poisoning", '{"__proto__":{"x":1},"personaId":"p-001","quantity":1}'],
+  ] as const) {
+    const response = await fetch(`${api}/cart`, {
+      method: "POST",
+      headers,
+      body,
+      signal: AbortSignal.timeout(5_000),
+    });
+    const responseBody = await response.text();
+    assert.equal(response.status, 400, `POST /cart with ${label} JSON: ${responseBody}`);
+    assert.deepEqual(
+      (await requestJson("/cart", { headers })).items, [],
+      `rejected ${label} JSON must not change the cart`,
+    );
+  }
+});
