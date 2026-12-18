@@ -46,11 +46,17 @@ against a null user or special-casing Add to Cart.
 | File | Change | Why |
 |---|---|---|
 | `apps/api/src/middleware/auth.ts` | Removed the `ENFORCE_AUTH` early return; always call `request.jwtVerify()`; `return reply` after sending 401. | `request.user` is only set by `jwtVerify()`; skipping it made every protected route crash. Returning the reply stops the handler from running after a 401. |
-| `apps/api/test/add-selected-persona-to-cart.test.ts` (red-test commit `832b066`, unchanged) | Regression test: register, open p-001, `POST /cart`, `GET /cart` via Fastify inject. | Pins the reported scenario; failed with the 500 before the fix, passes after. |
+| `apps/api/test/add-selected-persona-to-cart.test.ts` | Red commit `832b066`: regression test (register, open p-001, `POST /cart`, `GET /cart` via Fastify inject). Commit `c178ccf`: three corner-case tests appended (no Authorization header, malformed Bearer token, token signed with another secret → 401 and cart stays empty). Original regression body/assertions unchanged. | Pins the reported scenario (failed with the 500 before the fix, passes after) and guards that the now-mandatory auth rejects bad credentials with 401 instead of 500. |
+| `docs/bugs/investigations/bug-001-add-to-cart-not-working.md` | This document. | Required investigation record. |
 
 ## Validation
 - Regression test: fail (500) before the fix → pass after.
-- Full suite (`node --import ./apps/api/node_modules/tsx/dist/loader.mjs --test "apps/api/test/*.test.ts"`): 1/1 pass.
+- Full suite (`node --import ./apps/api/node_modules/tsx/dist/loader.mjs --test "apps/api/test/*.test.ts"`): 4/4 pass
+  (1 regression + 3 corner cases).
 - `pnpm --filter @acme/api typecheck`: pass. (`@acme/web` typecheck fails with a pre-existing TS4023 in
   `routeTree.gen.ts`; no web file is touched by this fix.)
-- `git diff --name-only 832b066` → only `apps/api/src/middleware/auth.ts` (no test file changed).
+- At fix time, `git diff --name-only 832b066` listed only `apps/api/src/middleware/auth.ts` (plus this doc):
+  the red test was not modified by the fix. The test file changed afterwards only by appending corner cases (`c178ccf`).
+- Independent review (`docs/reviews/bug-001.md` in the main checkout): verdict *ready*, one minor doc finding (fixed).
+  The reviewer also probed `/auth/me`, cart add/update/remove, favorites and checkout with a valid token (all OK)
+  and confirmed 401 for missing/malformed credentials on protected routes.
