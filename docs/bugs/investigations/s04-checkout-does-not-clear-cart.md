@@ -2,7 +2,9 @@
 
 - Suspect: S-04 (High) from `docs/bug-suspects-merged.md`, scenario S2 step 6
 - Branch: `fix/s04-checkout-cart` (based on `da30088`, `fix/bug-001`)
-- Red test: `apps/api/test/checkout-clears-cart.test.ts` (commit `6695332`)
+- Red test: `apps/api/test/checkout-clears-cart.test.ts` (commit `6a3544c`)
+- Fix: commit `bffb3f9`. Corner cases: commit `f786fe8`, appended to the same test file.
+- Review: `docs/reviews/s04.md` in the main checkout. Verdict "ready"; one nit (stale doc evidence), fixed here.
 
 ## Problem
 
@@ -40,11 +42,12 @@ The wrong value (purchased items still in the cart) comes from the API's single 
 |---|---|---|
 | `apps/api/src/routes/checkout.ts` | Call `db.cart.clearForUser(userId)` right after `db.orders.create(order)` | The checkout handler is where the purchase completes. The cart must be emptied there so `GET /cart` stops returning purchased items. |
 | `docs/bugs/investigations/s04-checkout-does-not-clear-cart.md` | This document | Records the root cause, the fix, and the risks for the reviewer. |
+| `apps/api/test/checkout-clears-cart.test.ts` | Corner cases appended in `f786fe8`; the original regression test is unchanged | Covers multiple personas with quantity > 1, failed checkout (400) keeping the cart, empty-cart and repeat checkout returning 400, other users' carts being untouched, and adding items again after a purchase. |
 
 ## Validation
 
 - Red test failed before the fix: the cart still held `cart-1` after a 201 checkout. It passes after the fix.
-- Full API suite (`pnpm exec tsx --test test/*.test.ts` in `apps/api`): 5/5 pass.
-- `git diff --name-only 6695332`: only `apps/api/src/routes/checkout.ts`; no test file changed.
+- Full API suite (`pnpm exec tsx --test test/*.test.ts` in `apps/api`): 8/8 pass (4 BUG-001 tests and 4 S-04 tests).
+- At fix time, `git diff --name-only 6a3544c` listed only `apps/api/src/routes/checkout.ts` and this doc, so no test file changed with the fix. Later diffs also include the corner-case additions to the test file, which only add lines.
 - API `tsc --noEmit`: clean. The `@acme/web` typecheck error (TS4023 in the generated `routeTree.gen.ts`) was already present before this change and is unrelated.
 - Live check on the isolated server (port 3404): cart had 1 entry, checkout returned 201 (`total 99.98`), and the cart then had 0 entries.
