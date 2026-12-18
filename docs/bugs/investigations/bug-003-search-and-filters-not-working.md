@@ -33,6 +33,11 @@ Put the normalized query string into the key: `queryKey: ["personas", qs]`, and 
 use the same `qs`. Each filter combination is now its own cache entry, so a change in the URL
 triggers a fetch, and going back to a previously seen combination is served from cache.
 
+Review follow-up (same filter path): `minPrice`/`maxPrice` were parsed and serialized with
+truthiness checks, so a bound of `0` (e.g. `/?maxPrice=0`) was silently dropped and the full
+catalog requested. A `parsePrice` helper now keeps any finite number (including 0) and the
+query string uses `!== undefined` checks.
+
 ## Risks
 - Each distinct filter combination is a separate cache entry (bounded by default `gcTime`, 5 min).
 - Switching to a new combination shows the loading skeleton briefly (key change → `isLoading`);
@@ -50,6 +55,7 @@ describes exactly what is fetched, which is the React Query contract.
 | File | Change | Why |
 |------|--------|-----|
 | `apps/web/src/routes/index.tsx` | Query key `["personas"]` → `["personas", qs]`; `queryFn` uses the same `qs`. | Cache must be keyed by the filters so search/filter/sort changes fetch and render the matching personas. |
+| `apps/web/src/routes/index.tsx` | `parsePrice` helper; price params serialized with `!== undefined`. | A `0` price bound is a valid filter and was dropped by truthiness checks (review finding 2). |
 
 ## Tests
 - `apps/web/e2e/search-and-filters-update-results.spec.ts` — regression: search, specialty, tier,
@@ -58,3 +64,13 @@ describes exactly what is fetched, which is the React Query contract.
   Note: before the red commit, the request check was relaxed from "a *new* request in this step" to
   "this query was sent", because returning to an already-fetched combination may legitimately be
   served from cache.
+- Corner cases appended to the same spec: filtered deep link with inclusive price bounds and sort;
+  browser Back/Forward; no-match empty state + "Clear filters"; `maxPrice=0` is sent, not dropped.
+- Results at branch tip: web e2e 14/14 pass; API `node --test` 50/50 pass. `apps/web` typecheck
+  still reports only the pre-existing TS4023 in `routeTree.gen.ts` (same on `main`).
+
+## Review history
+Review 1 (needs changes): (1) commit `2a092e9` accidentally reverted the fix in `index.tsx`
+(a staged revert left by the corner-case step) — restored; the regression test was re-run against
+the reverted code and failed as expected, confirming it detects the bug. (2) zero price bounds
+dropped — fixed + corner case. (3) doc did not match branch tip — updated.

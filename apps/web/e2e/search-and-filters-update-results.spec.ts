@@ -314,4 +314,16 @@ test.describe("browse URL corner cases", () => {
     await expect(page.getByPlaceholder("Search personas by name, capability, or description..."))
       .toHaveValue("");
   });
+
+  test("a zero price bound in the URL is sent to the API, not dropped", async ({ page }) => {
+    const queries = await mockBrowseApi(page);
+    await page.goto("/?maxPrice=0");
+
+    // No persona in the catalog is free, so maxPrice=0 must yield the empty state.
+    await expect(
+      page.getByText("No personas found matching your criteria.", { exact: true }),
+    ).toBeVisible();
+    await expect(personaNames(page)).toHaveCount(0);
+    expect(queries).toContainEqual({ maxPrice: "0" });
+  });
 });
