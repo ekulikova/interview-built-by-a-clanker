@@ -48,6 +48,8 @@ export async function checkoutRoutes(app: FastifyInstance) {
     };
 
     db.orders.create(order);
+    // The purchased items now live on the order; empty the user's cart.
+    db.cart.clearForUser(userId);
 
     return reply.status(201).send(order);
   });
