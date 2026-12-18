@@ -1,6 +1,7 @@
 # BUG-002 investigation: cart icon count does not update after adding a persona
 
-Branch: `fix/bug-002` (base `main` @ dbd384d). Red test commit: `ff0b323`.
+Branch: `fix/bug-002` (base `main` @ dbd384d). Commits: red test `ff0b323`, fix `51b57ad`,
+corner cases `0b5693b`, then review follow-up (doc only).
 
 ## Problem
 A signed-in user clicks **Add to Cart** on a persona page. `POST /cart` returns 200 and the item
@@ -55,16 +56,19 @@ keep the header correct.
 | File | Change | Why needed |
 |---|---|---|
 | `apps/web/src/routes/__root.tsx` | Header cart query key `["cart-count"]` → `["cart"]`, with a short comment. | Puts the header on the cache entry that all cart mutations invalidate, so the count updates without a refresh. |
-| `apps/web/test/cart-icon-count-after-adding-persona.spec.cjs` | Red commit `ff0b323`: Playwright regression (register → open p-001 → Add to Cart → header badge shows `1` without reload). Not modified by the fix. | Pins the reported scenario; failed (`""` vs `"1"`) before the fix, passes after. |
+| `apps/web/test/cart-icon-count-after-adding-persona.spec.cjs` | Red commit `ff0b323`: Playwright regression (register → open p-001 → Add to Cart → header badge shows `1` without reload). Not modified by the fix. Commit `0b5693b`: four corner cases appended (same persona twice → `2`; quantity up/down on `/cart`; removing the last item hides the badge; checkout hides the badge). The original regression's body and assertions are unchanged. | Pins the reported scenario (failed `""` vs `"1"` before the fix, passes after). The corner cases cover the other mutations that invalidate `["cart"]`. |
 
 ## Validation
 - Regression `apps/web/test/cart-icon-count-after-adding-persona.spec.cjs`: failed before the fix
-  (badge text `""`, expected `"1"`); passes after.
+  (badge text `""`, expected `"1"`); passes after. With the corner cases, the file passes 5/5.
 - API suite (`node --import ./apps/api/node_modules/tsx/dist/loader.mjs --test "apps/api/test/*.test.ts"`): 23/23 pass
   (run with the dev API stopped; two tests bind port 3001).
 - `pnpm --filter @acme/api typecheck`: pass. `@acme/web` typecheck fails with the pre-existing
   TS4023 in `routeTree.gen.ts`, identical with and without this change.
-- `git diff --name-only ff0b323`: only `apps/web/src/routes/__root.tsx`; no test file changed.
+- The fix did not touch tests: `git diff --name-only ff0b323 51b57ad` lists only `__root.tsx` and
+  this doc, and `git diff ff0b323 51b57ad -- apps/web/test/` is empty. The only later test change is
+  the append-only corner-case commit `0b5693b` (`git diff ff0b323 0b5693b -- apps/web/test/` shows
+  additions only, no removed lines).
 - Running the Playwright test requires the web dev server on :5173 and the API on :3001 (both hardcoded
   in the app: `API_BASE` and the CORS origin).
 
