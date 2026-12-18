@@ -57,6 +57,16 @@ hide the API's 400, change the API to accept `0`, or turn `0` into a delete some
   and fails on any page or console error). Before the fix, the 3 regression tests fail for the
   bug's reason. The 2 guard tests (increment, remove) pass. After the fix, all pass. With the fix
   temporarily reverted, the same 3 fail again.
+- Corner cases (appended to the same file, original tests untouched): with two lines, only the line at
+  quantity 1 is disabled; stepping down from 3 stops at 1; "-" is enabled again after "+"; a
+  double-click at 2 never sends a quantity below 1. 9/9 pass, and 27/27 pass with `--repeat-each=3`.
+- Run: `cd apps/web; pnpm exec playwright install chromium` (once), then
+  `$env:WEB_PORT="5227"; pnpm test:e2e`. No API server is needed.
+- Full validation: the API suite (`cd apps/api; pnpm exec tsx --test --test-concurrency=1 test/*.test.ts`)
+  passes 18/18. One earlier run hit a pre-existing flake: the S-02 CORS test starts the real API on
+  the shared port 3001 and fails with `EADDRINUSE` if something holds that port. That is unrelated
+  to this change. `pnpm --filter @acme/web build` passes. Web typecheck shows only the known baseline
+  `TS4023` in `routeTree.gen.ts`, which also appears with the fix reverted.
 - Unit level: the web app has no unit-test runner (no vitest, jsdom, or testing-library). A unit
   test of `CartItem` would need `vitest`, `@testing-library/react`, `jsdom`, and a TanStack Router
   wrapper (`CartItem` renders `<Link>`). The browser spec covers the user-visible seam.
