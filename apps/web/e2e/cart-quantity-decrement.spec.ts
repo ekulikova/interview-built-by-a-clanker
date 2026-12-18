@@ -202,3 +202,159 @@ test.describe("cart quantity '-' control (S-17)", () => {
     expect(api.mutations).toEqual([{ method: "DELETE", path: "/cart/ci-1", body: null }]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Corner cases (appended after the fix; original regression tests unchanged).
+// ---------------------------------------------------------------------------
+
+const secondPersona = { ...persona, id: "p-002", name: "Pixel Pia", price: 20 };
+
+/** Stateful multi-line cart mock with the same min-1 rule as the real API. */
+async function mockCartApiWithLines(
+  page: Page,
+  lines: { id: string; persona: typeof persona; quantity: number }[],
+): Promise<CartApiMock> {
+  const mock: CartApiMock = { mutations: [] };
+  let items: MockCartItem[] = lines.map((l) => ({
+    id: l.id,
+    personaId: l.persona.id,
+    persona: l.persona,
+    quantity: l.quantity,
+  }));
+  const cart = () => ({
+    items,
+    total: items.reduce((sum, i) => sum + i.persona.price * i.quantity, 0),
+  });
+  const cors = {
+    "access-control-allow-origin": "*",
+    "access-control-allow-headers": "*",
+    "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
+  };
+
+  await page.addInitScript(() => localStorage.setItem("auth_token", "test-token"));
+  await page.route(`${API}/**`, async (route) => {
+    const request = route.request();
+    const method = request.method();
+    const path = new URL(request.url()).pathname;
+    if (method === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    if (path === "/auth/me") {
+      return route.fulfill({
+        headers: cors,
+        json: { id: "u-1", username: "shopper", email: "shopper@example.com" },
+      });
+    }
+    if (path === "/cart" && method === "GET") return route.fulfill({ headers: cors, json: cart() });
+    const itemMatch = /^\/cart\/([^/]+)$/.exec(path);
+    if (itemMatch && method === "PUT") {
+      const body = request.postDataJSON() as { quantity: unknown };
+      mock.mutations.push({ method, path, body });
+      const q = body?.quantity;
+      if (typeof q !== "number" || !Number.isInteger(q) || q < 1) {
+        return route.fulfill({
+          status: 400,
+          headers: cors,
+          json: {
+            error: {
+              formErrors: [],
+              fieldErrors: { quantity: ["Number must be greater than or equal to 1"] },
+            },
+          },
+        });
+      }
+      items = items.map((i) => (i.id === itemMatch[1] ? { ...i, quantity: q } : i));
+      return route.fulfill({ headers: cors, json: cart() });
+    }
+    if (itemMatch && method === "DELETE") {
+      mock.mutations.push({ method, path, body: null });
+      items = items.filter((i) => i.id !== itemMatch[1]);
+      return route.fulfill({ headers: cors, json: cart() });
+    }
+    if (path === "/favorites") return route.fulfill({ headers: cors, json: [] });
+    return route.fulfill({ status: 404, headers: cors, json: { error: "Not found" } });
+  });
+  return mock;
+}
+
+const lineSummary = (page: Page, name: string, quantity: number) =>
+  page.getByText(`${name} x${quantity}`, { exact: true });
+
+test.describe("cart quantity '-' control (S-17) corner cases", () => {
+  let errors: string[];
+
+  test.beforeEach(({ page }) => {
+    errors = failOnPageErrors(page);
+  });
+
+  test.afterEach(() => {
+    expect(errors, "unexpected page/console errors").toEqual([]);
+  });
+
+  test("with two lines, only the line at quantity 1 has '-' disabled", async ({ page }) => {
+    const api = await mockCartApiWithLines(page, [
+      { id: "ci-1", persona, quantity: 1 },
+      { id: "ci-2", persona: secondPersona, quantity: 3 },
+    ]);
+    await page.goto("/cart");
+    await expect(lineSummary(page, "Pixel Pia", 3)).toBeVisible();
+
+    // Lines render in API order: index 0 is Refactor Rex, index 1 is Pixel Pia.
+    await expect(decrease(page).nth(0)).toBeDisabled();
+    await expect(decrease(page).nth(1)).toBeEnabled();
+
+    const put = page.waitForRequest(isCartPut);
+    await decrease(page).nth(1).click();
+    await put;
+
+    expect(api.mutations).toEqual([{ method: "PUT", path: "/cart/ci-2", body: { quantity: 2 } }]);
+    await expect(lineSummary(page, "Pixel Pia", 2)).toBeVisible();
+    await expect(lineSummary(page, "Refactor Rex", 1)).toBeVisible();
+  });
+
+  test("stepping down from 3 stops at 1 and never sends a quantity below 1", async ({ page }) => {
+    const api = await mockCartApiWithLines(page, [{ id: "ci-1", persona, quantity: 3 }]);
+    await page.goto("/cart");
+    await expect(summaryLine(page, 3)).toBeVisible();
+
+    await decrease(page).click();
+    await expect(summaryLine(page, 2)).toBeVisible();
+    await decrease(page).click();
+    await expect(summaryLine(page, 1)).toBeVisible();
+
+    await expect(decrease(page)).toBeDisabled();
+    expect(api.mutations.map((m) => m.body)).toEqual([{ quantity: 2 }, { quantity: 1 }]);
+  });
+
+  test("'-' becomes enabled again after '+' raises the quantity from 1 to 2", async ({ page }) => {
+    await mockCartApiWithLines(page, [{ id: "ci-1", persona, quantity: 1 }]);
+    await page.goto("/cart");
+    await expect(summaryLine(page, 1)).toBeVisible();
+    await expect(decrease(page)).toBeDisabled();
+
+    await increase(page).click();
+
+    await expect(summaryLine(page, 2)).toBeVisible();
+    await expect(decrease(page)).toBeEnabled();
+  });
+
+  test("double-clicking '-' at quantity 2 never sends a quantity below 1", async ({ page }) => {
+    const api = await mockCartApiWithLines(page, [{ id: "ci-1", persona, quantity: 2 }]);
+    await page.goto("/cart");
+    await expect(summaryLine(page, 2)).toBeVisible();
+
+    await decrease(page).dblclick();
+    await expect(summaryLine(page, 1)).toBeVisible();
+
+    // Requests leave in order: once the trailing "+" update is seen, every
+    // update caused by the double-click has already been recorded.
+    const trailing = page.waitForRequest(isCartPut);
+    await increase(page).click();
+    await trailing;
+
+    const fromDoubleClick = api.mutations.slice(0, -1);
+    expect(fromDoubleClick.length).toBeGreaterThanOrEqual(1);
+    for (const m of fromDoubleClick) {
+      expect(m).toEqual({ method: "PUT", path: "/cart/ci-1", body: { quantity: 1 } });
+    }
+    expect(api.mutations.at(-1)?.body).toEqual({ quantity: 2 });
+  });
+});
