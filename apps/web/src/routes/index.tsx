@@ -39,12 +39,13 @@ function BrowsePage() {
   if (search.maxPrice) queryString.set("maxPrice", String(search.maxPrice));
   if (search.sort) queryString.set("sort", search.sort);
 
+  // The query key must include the filters so each search/filter combination
+  // is cached and fetched separately; a constant key would keep serving the
+  // first (unfiltered) result for the whole staleTime.
+  const qs = queryString.toString();
   const { data: personas = [], isLoading } = useQuery({
-    queryKey: ["personas"],
-    queryFn: () => {
-      const qs = queryString.toString();
-      return api.get<Persona[]>(`/personas${qs ? `?${qs}` : ""}`);
-    },
+    queryKey: ["personas", qs],
+    queryFn: () => api.get<Persona[]>(`/personas${qs ? `?${qs}` : ""}`),
   });
 
   const updateSearch = (updates: Partial<SearchParams>) => {
