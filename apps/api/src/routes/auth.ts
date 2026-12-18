@@ -2,20 +2,24 @@ import type { FastifyInstance } from "fastify";
 import { registerSchema, loginSchema, type AuthResponse } from "@acme/shared";
 import { db } from "../db.js";
 import { authenticate } from "../middleware/auth.js";
+import { hashPassword, verifyPassword } from "../auth/password.js";
+import { signAccessToken } from "../auth/token.js";
 
 let userCounter = 0;
 
-function simpleHash(password: string): string {
-  let hash = 0;
-  for (let i = 0; i < password.length; i++) {
-    const char = password.charCodeAt(i);
-    hash = (hash << 5) - hash + char;
-    hash |= 0;
-  }
-  return `hashed_${hash}`;
+// Verified against when the email is unknown, so a login attempt costs the
+// same whether or not the account exists (no timing-based email probing).
+let unknownUserHash: Promise<string> | undefined;
+function hashForUnknownUser(): Promise<string> {
+  unknownUserHash ??= hashPassword("unknown-user-placeholder");
+  return unknownUserHash;
 }
 
 export async function authRoutes(app: FastifyInstance) {
+  // Compute the placeholder up front so the first unknown-email login is not
+  // slower than later ones.
+  await hashForUnknownUser();
+
   app.post("/auth/register", async (request, reply) => {
     const parsed = registerSchema.safeParse(request.body);
     if (!parsed.success) {
@@ -28,15 +32,21 @@ export async function authRoutes(app: FastifyInstance) {
       return reply.status(409).send({ error: "Email already registered" });
     }
 
+    const passwordHash = await hashPassword(password);
+    // Re-check after the async hash: a concurrent request may have registered
+    // the same email meanwhile.
+    if (db.users.getByEmail(email)) {
+      return reply.status(409).send({ error: "Email already registered" });
+    }
     const id = `user-${++userCounter}`;
     const user = db.users.create({
       id,
       username,
       email,
-      passwordHash: simpleHash(password),
+      passwordHash,
     });
 
-    const token = app.jwt.sign({ id: user.id, email: user.email });
+    const token = signAccessToken(app, { id: user.id, email: user.email });
     const response: AuthResponse = {
       token,
       user: { id: user.id, username: user.username, email: user.email },
@@ -53,12 +63,16 @@ export async function authRoutes(app: FastifyInstance) {
 
     const { email, password } = parsed.data;
     const user = db.users.getByEmail(email);
+    const passwordMatches = await verifyPassword(
+      password,
+      user ? user.passwordHash : await hashForUnknownUser(),
+    );
 
-    if (!user || user.passwordHash !== simpleHash(password)) {
+    if (!user || !passwordMatches) {
       return reply.status(401).send({ error: "Invalid email or password" });
     }
 
-    const token = app.jwt.sign({ id: user.id, email: user.email });
+    const token = signAccessToken(app, { id: user.id, email: user.email });
     const response: AuthResponse = {
       token,
       user: { id: user.id, username: user.username, email: user.email },

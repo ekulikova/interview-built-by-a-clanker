@@ -6,6 +6,7 @@ import { authRoutes } from "./routes/auth.js";
 import { cartRoutes } from "./routes/cart.js";
 import { favoriteRoutes } from "./routes/favorites.js";
 import { checkoutRoutes } from "./routes/checkout.js";
+import { ConfigError, resolveJwtSecret } from "./config.js";
 
 const app = Fastify({ logger: true });
 
@@ -30,7 +31,21 @@ app.addContentTypeParser(
     defaultJsonParser(request, body, done);
   },
 );
-await app.register(jwt, { secret: "agentic-personas-dev-secret" });
+let jwtSecret: string;
+try {
+  const resolved = resolveJwtSecret();
+  jwtSecret = resolved.secret;
+  if (resolved.generated) {
+    app.log.warn(
+      "JWT_SECRET is not set; using a random per-process secret. Tokens become invalid when the API restarts.",
+    );
+  }
+} catch (err) {
+  if (!(err instanceof ConfigError)) throw err;
+  console.error(`Configuration error: ${err.message}`);
+  process.exit(1);
+}
+await app.register(jwt, { secret: jwtSecret });
 
 await app.register(personaRoutes);
 await app.register(authRoutes);
