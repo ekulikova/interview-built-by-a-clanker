@@ -1,6 +1,6 @@
 # S-09: POST /favorites has no body validation and crashes on missing body
 
-Status: fix proposed, **not committed** (awaiting approval). Branch `fix/s09`, red tests in `e034fa9`.
+Status: fixed and committed on branch `fix/s09` (approved). Red tests in `e034fa9`, fix in `4b56c4a`, corner cases in `e94e4d7`.
 
 ## Problem
 
@@ -52,6 +52,19 @@ pattern. It covers every bad shape (absent, null, wrong type, empty), not just t
 - Green: same test passes. Full API suite `node --import tsx --test test/*.test.ts` (in `apps/api`) passes 20/20, including `cart-and-favorites-removal-cors.test.ts` against the real server on port 3001. This was re-run after the port was freed; the first attempt was blocked with EADDRINUSE.
 - Typecheck: shared and api clean. Web has one TS4023 error in `routeTree.gen.ts`, and it also happens on base without this change.
 - `git diff --name-only e034fa9`: no test files changed.
+
+## Corner cases (committed `e94e4d7`, appended to the same test file)
+
+An empty object, an empty-string, null or array `personaId`, and an array or bare-string body all return 400 with a **string** error.
+Unauthenticated requests get 401 before body validation. Extra fields are ignored, and adding the same favorite twice leaves one entry. All pass; no new bugs found.
+
+## Review (direct, findings and dispositions)
+
+- Fixed: the 400 line was too long; wrapped it.
+- Fixed: the test file had no trailing newline.
+- Dismissed: a whitespace-only `personaId` returns 404, not 400. Ids are opaque, and an unknown id is correctly "not found".
+- Dismissed: `@acme/shared` must be rebuilt. `turbo build` builds dependencies first, as it does for every shared schema.
+- Dismissed: `Content-Type: application/json` with an empty body never reaches the handler. Fastify's parser rejects it with 400 first.
 
 ## Files changed
 

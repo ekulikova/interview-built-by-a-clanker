@@ -27,7 +27,9 @@ export async function favoriteRoutes(app: FastifyInstance) {
     const parsed = addFavoriteSchema.safeParse(request.body);
     if (!parsed.success) {
       // Keep a string message; the web client displays `error` as text.
-      return reply.status(400).send({ error: "personaId is required and must be a non-empty string" });
+      return reply
+        .status(400)
+        .send({ error: "personaId is required and must be a non-empty string" });
     }
 
     const { personaId } = parsed.data;
