@@ -82,3 +82,82 @@ test("a signed-in user can add the selected persona and retrieve it from their c
     );
   }
 });
+
+async function createCartShopper(t: test.TestContext) {
+  const app = Fastify();
+  t.after(() => app.close());
+  await app.register(jwt, { secret: "agentic-personas-dev-secret" });
+  await app.register(authRoutes);
+  await app.register(cartRoutes);
+
+  const registration = await app.inject({
+    method: "POST",
+    url: "/auth/register",
+    payload: {
+      username: "cart-shopper",
+      email: `cart-shopper-${randomUUID()}@example.com`,
+      password: "cart-regression-password",
+    },
+  });
+  assert.equal(registration.statusCode, 201, registration.body);
+  const { token, user } = registration.json();
+  return { app, token, user };
+}
+
+async function assertShopperCartIsEmpty(
+  app: Awaited<ReturnType<typeof createCartShopper>>["app"],
+  token: string,
+) {
+  const cart = await app.inject({
+    method: "GET",
+    url: "/cart",
+    headers: { authorization: `Bearer ${token}` },
+  });
+  assert.equal(cart.statusCode, 200, cart.body);
+  assert.deepEqual(cart.json().items, [], "rejected additions must not change the shopper's cart");
+}
+
+test("adding a persona without Authorization returns 401 and leaves the cart empty", async (t) => {
+  const { app, token } = await createCartShopper(t);
+
+  const added = await app.inject({
+    method: "POST",
+    url: "/cart",
+    payload: { personaId: "p-001", quantity: 1 },
+  });
+
+  assert.equal(added.statusCode, 401, added.body);
+  await assertShopperCartIsEmpty(app, token);
+});
+
+test("adding a persona with a malformed Bearer token returns 401 and leaves the cart empty", async (t) => {
+  const { app, token } = await createCartShopper(t);
+
+  const added = await app.inject({
+    method: "POST",
+    url: "/cart",
+    headers: { authorization: "Bearer not-a-jwt" },
+    payload: { personaId: "p-001", quantity: 1 },
+  });
+
+  assert.equal(added.statusCode, 401, added.body);
+  await assertShopperCartIsEmpty(app, token);
+});
+
+test("adding a persona with a token signed by a different secret returns 401 and leaves the cart empty", async (t) => {
+  const { app, token, user } = await createCartShopper(t);
+  const otherSigner = Fastify();
+  t.after(() => otherSigner.close());
+  await otherSigner.register(jwt, { secret: "different-cart-test-secret" });
+  const untrustedToken = otherSigner.jwt.sign({ id: user.id, email: user.email });
+
+  const added = await app.inject({
+    method: "POST",
+    url: "/cart",
+    headers: { authorization: `Bearer ${untrustedToken}` },
+    payload: { personaId: "p-001", quantity: 1 },
+  });
+
+  assert.equal(added.statusCode, 401, added.body);
+  await assertShopperCartIsEmpty(app, token);
+});
