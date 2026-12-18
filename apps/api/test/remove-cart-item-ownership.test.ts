@@ -88,3 +88,138 @@ test("a user cannot remove another user's cart item and the owner's cart remains
     "removing another user's item must return 404 and leave the owner's cart unchanged",
   );
 });
+
+async function createOwnershipFixture(t: test.TestContext) {
+  const app = Fastify();
+  t.after(() => app.close());
+  await app.register(jwt, { secret: "cart-ownership-test-secret" });
+  await app.register(authRoutes);
+  await app.register(cartRoutes);
+
+  async function registerShopper() {
+    const registration = await app.inject({
+      method: "POST",
+      url: "/auth/register",
+      payload: {
+        username: "ownership-edge-shopper",
+        email: `ownership-edge-${randomUUID()}@example.com`,
+        password: "cart-ownership-test-password",
+      },
+    });
+    assert.equal(registration.statusCode, 201, registration.body);
+    const { token } = registration.json();
+    assert.equal(typeof token, "string");
+    return { authorization: `Bearer ${token}` };
+  }
+
+  async function addItem(
+    headers: { authorization: string },
+    personaId: string,
+    quantity: number,
+  ) {
+    const response = await app.inject({
+      method: "POST",
+      url: "/cart",
+      headers,
+      payload: { personaId, quantity },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json();
+  }
+
+  async function getCart(headers: { authorization: string }) {
+    const response = await app.inject({ method: "GET", url: "/cart", headers });
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json();
+  }
+
+  return { app, registerShopper, addItem, getCart };
+}
+
+test("an owner can delete one cart line without changing another and a repeat DELETE returns 404", async (t) => {
+  const { app, registerShopper, addItem, getCart } = await createOwnershipFixture(t);
+  const headers = await registerShopper();
+  const firstCart = await addItem(headers, "p-001", 1);
+  const itemId = firstCart.items[0].id;
+  const originalCart = await addItem(headers, "p-002", 3);
+  const remainingItems = originalCart.items.filter(
+    (item: { id: string }) => item.id !== itemId,
+  );
+  assert.equal(remainingItems.length, 1);
+  assert.equal(remainingItems[0].personaId, "p-002");
+  assert.equal(remainingItems[0].quantity, 3);
+
+  const removed = await app.inject({
+    method: "DELETE",
+    url: `/cart/${itemId}`,
+    headers,
+  });
+  assert.equal(removed.statusCode, 200, removed.body);
+  const afterRemoval = await getCart(headers);
+  assert.deepEqual(afterRemoval.items, remainingItems);
+
+  const repeated = await app.inject({
+    method: "DELETE",
+    url: `/cart/${itemId}`,
+    headers,
+  });
+  assert.equal(repeated.statusCode, 404, repeated.body);
+  assert.deepEqual(repeated.json(), { error: "Cart item not found" });
+  assert.deepEqual(await getCart(headers), afterRemoval);
+});
+
+test("foreign and nonexistent item DELETEs return the same 404, preserve the caller's cart, and allow the owner to delete", async (t) => {
+  const { app, registerShopper, addItem, getCart } = await createOwnershipFixture(t);
+  const ownerHeaders = await registerShopper();
+  const otherHeaders = await registerShopper();
+  const ownerCart = await addItem(ownerHeaders, "p-001", 2);
+  const itemId = ownerCart.items[0].id;
+  await addItem(otherHeaders, "p-001", 4);
+  const otherCart = await addItem(otherHeaders, "p-002", 3);
+  assert.equal(otherCart.items.length, 2);
+
+  const rejected = await app.inject({
+    method: "DELETE",
+    url: `/cart/${itemId}`,
+    headers: otherHeaders,
+  });
+  assert.equal(rejected.statusCode, 404, rejected.body);
+  assert.deepEqual(rejected.json(), { error: "Cart item not found" });
+  assert.deepEqual(await getCart(otherHeaders), otherCart);
+  assert.deepEqual(await getCart(ownerHeaders), ownerCart);
+
+  const nonexistent = await app.inject({
+    method: "DELETE",
+    url: `/cart/${randomUUID()}`,
+    headers: otherHeaders,
+  });
+  assert.equal(nonexistent.statusCode, 404, nonexistent.body);
+  assert.deepEqual(nonexistent.json(), { error: "Cart item not found" });
+  assert.deepEqual(nonexistent.json(), rejected.json());
+  assert.deepEqual(await getCart(otherHeaders), otherCart);
+  assert.deepEqual(await getCart(ownerHeaders), ownerCart);
+
+  const removedByOwner = await app.inject({
+    method: "DELETE",
+    url: `/cart/${itemId}`,
+    headers: ownerHeaders,
+  });
+  assert.equal(removedByOwner.statusCode, 200, removedByOwner.body);
+  assert.deepEqual((await getCart(ownerHeaders)).items, []);
+  assert.deepEqual(await getCart(otherHeaders), otherCart);
+});
+
+test("DELETE without authentication returns 401 and leaves the owner's cart unchanged", async (t) => {
+  const { app, registerShopper, addItem, getCart } = await createOwnershipFixture(t);
+  const ownerHeaders = await registerShopper();
+  await addItem(ownerHeaders, "p-001", 2);
+  const originalCart = await addItem(ownerHeaders, "p-002", 3);
+
+  const removed = await app.inject({
+    method: "DELETE",
+    url: `/cart/${originalCart.items[0].id}`,
+  });
+
+  assert.equal(removed.statusCode, 401, removed.body);
+  assert.deepEqual(await getCart(ownerHeaders), originalCart);
+});
