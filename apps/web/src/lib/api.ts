@@ -20,7 +20,9 @@ async function request<T>(
 ): Promise<T> {
   const token = getToken();
   const headers: Record<string, string> = {
-    "Content-Type": "application/json",
+    // Only declare a JSON body when one is sent; bodiless GET/DELETE requests
+    // must not claim `application/json` with an empty payload.
+    ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
     ...((options.headers as Record<string, string>) ?? {}),
   };
 
